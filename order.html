@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>王子神谷 一中店｜線上點餐</title>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;font-family:-apple-system,"PingFang TC","Microsoft JhengHei",sans-serif;background:#f3f1ec;color:#222;font-size:17px}
+button{font:inherit;border:0;border-radius:10px;background:#fff;color:#222;padding:10px 14px;cursor:pointer;touch-action:manipulation}
+button:active{filter:brightness(.92)}
+input{font:inherit;padding:12px;border:1px solid #cfcabd;border-radius:8px;background:#fff;width:100%}
+header{background:#2b2622;color:#f5c04a;padding:14px 16px;font-weight:700;letter-spacing:.08em;position:sticky;top:0;z-index:2}
+header small{display:block;color:#bbb;font-weight:400;letter-spacing:0;font-size:13px;margin-top:2px}
+.cats{display:flex;gap:8px;overflow-x:auto;padding:10px 12px;background:#e9e5db;position:sticky;top:62px;z-index:2}
+.cats button{white-space:nowrap;flex:none}
+.cats button.on{background:#f5c04a;font-weight:700}
+main{padding:10px 12px 110px;max-width:640px;margin:0 auto}
+.item{display:flex;align-items:center;gap:10px;background:#fff;border-radius:12px;padding:14px;margin-bottom:8px}
+.item div{flex:1;min-width:0}
+.item b{display:block}
+.item span{color:#a0651a}
+.item button{background:#2b2622;color:#fff;flex:none;min-width:64px}
+.bar{position:fixed;left:0;right:0;bottom:0;background:#2b2622;color:#fff;padding:12px 14px calc(12px + env(safe-area-inset-bottom));display:flex;align-items:center;gap:10px;z-index:3}
+.bar b{flex:1;font-size:19px}
+.bar button{background:#f5c04a;font-weight:700;padding:12px 18px}
+.mask{position:fixed;inset:0;background:rgba(0,0,0,.45);display:flex;align-items:flex-end;justify-content:center;z-index:5}
+.dlg{background:#fff;border-radius:16px 16px 0 0;padding:18px 16px calc(18px + env(safe-area-inset-bottom));width:100%;max-width:640px;max-height:88vh;overflow:auto}
+.dlg h3{margin:0 0 10px}
+.opts{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 14px}
+.opts button{background:#eee;padding:12px 14px}
+.opts button.on{background:#f28b82;font-weight:700}
+.row{display:flex;gap:8px;margin-top:12px}
+.row button{flex:1;padding:14px}
+.pri{background:#f5c04a!important;font-weight:700}
+.ghost{background:#eee!important}
+.qty{display:flex;align-items:center;gap:14px;justify-content:center;font-size:22px}
+.qty button{background:#eee;width:52px;height:52px;font-size:24px}
+.line{display:flex;gap:8px;align-items:center;border-top:1px solid #eee;padding:10px 0}
+.line div{flex:1;min-width:0}
+.line small{color:#a0651a;display:block}
+.line button{background:#eee;padding:8px 12px}
+.msg{text-align:center;padding:12vh 20px;color:#666}
+.done{text-align:center;padding:6vh 16px}
+.done .no{font-size:76px;font-weight:800;letter-spacing:.08em;color:#b3261e;margin:8px 0}
+.done table{margin:14px auto;text-align:left;border-collapse:collapse;width:100%;max-width:420px}
+.done td{padding:6px 4px;border-top:1px solid #ddd}
+.err{color:#b3261e;min-height:1.4em;margin:8px 0 0}
+label{display:block;margin:10px 0 4px;color:#555;font-size:15px}
+</style>
+</head>
+<body>
+<div id="app"><div class="msg">菜單載入中…</div></div>
+<script>
+const FB={apiKey:'AIzaSyBhpr5eD0sivxlttg8DwYN4kXJVIXpaM90',authDomain:'taichung-pos.firebaseapp.com',projectId:'taichung-pos',appId:'1:941337650734:web:942390519da7e7712ce1bf'};
+const ROOT=/^(localhost|127\.0\.0\.1)$/.test(location.hostname)?'stores/test/':'stores/main/';
+const LK='ojkm-tc-order-last';
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const money=n=>'$'+Number(n).toLocaleString('en-US');
+const uid=()=>Math.random().toString(36).slice(2,10)+Math.random().toString(36).slice(2,10);
+const withT=(p,ms)=>Promise.race([p,new Promise((_,r)=>setTimeout(()=>r(new Error('timeout')),ms))]);
+const st={state:'loading',menu:[],notes:[],cat:0,cart:[],modal:null,type:'out',who:'',err:'',sending:false,done:null};
+let fs=null,F=null;
+const total=()=>st.cart.reduce((s,l)=>s+l.price*l.qty,0),count=()=>st.cart.reduce((s,l)=>s+l.qty,0);
+async function init(){
+ try{
+  const [A,M]=await withT(Promise.all([import('./firebase-app.js'),import('./firebase-firestore-lite.js')]),25000);
+  F=M;fs=M.getFirestore(A.initializeApp(FB));
+  const c=await withT(M.getDoc(M.doc(fs,ROOT+'pub/menu')),20000);
+  if(!c.exists()||c.data().open===false){st.state='closed'}
+  else{const d=c.data();st.menu=(d.menu||[]).filter(x=>x.items&&x.items.length);st.notes=d.notes||[];st.state=st.menu.length?'menu':'closed'}
+ }catch(e){st.state='error'}
+ try{const l=JSON.parse(localStorage.getItem(LK));if(l&&Date.now()-l.t<2*3600*1000&&st.state==='menu'){st.done=l;st.state='done'}}catch(e){}
+ render();
+}
+function render(){
+ const a=document.getElementById('app'),w=document.getElementById('who'),wv=w&&w.value;
+ if(w)st.who=wv;
+ if(st.state==='loading')return a.innerHTML='<div class="msg">菜單載入中…</div>';
+ if(st.state==='error')return a.innerHTML='<header>王子神谷 一中店</header><div class="msg">目前無法連線，請確認網路後重新整理，或直接到櫃台點餐。<div class="row"><button class="pri" data-act="reload">重新整理</button></div></div>';
+ if(st.state==='closed')return a.innerHTML='<header>王子神谷 一中店</header><div class="msg">目前沒有開放線上點餐，請直接到櫃台點餐，謝謝。</div>';
+ if(st.state==='done'){const d=st.done;return a.innerHTML=`<header>王子神谷 一中店</header><div class="done"><div>訂單已送出</div><div>您的取餐號碼</div><div class="no">${esc(d.code)}</div>
+  <p><b>請到櫃台報號碼付款</b>，付款後才會開始製作。</p>
+  <table>${d.items.map(l=>`<tr><td>${esc(l.name)}${l.note?`<br><small style="color:#a0651a">${esc(l.note)}</small>`:''}</td><td>×${l.qty}</td><td style="text-align:right">${money(l.price*l.qty)}</td></tr>`).join('')}
+  <tr><td colspan="2"><b>合計（${d.type==='in'?'內用':'外帶'}）</b></td><td style="text-align:right"><b>${money(d.total)}</b></td></tr></table>
+  <p style="color:#777;font-size:14px">金額以櫃台結帳為準。</p><div class="row"><button class="ghost" data-act="again">再點一張</button></div></div>`}
+ const c=st.menu[st.cat]||st.menu[0];
+ a.innerHTML=`<header>王子神谷 一中店<small>線上點餐・到櫃台付款</small></header>
+ <div class="cats">${st.menu.map((x,i)=>`<button class="${i===st.cat?'on':''}" data-act="cat" data-i="${i}">${esc(x.name)}</button>`).join('')}</div>
+ <main>${c.items.map((it,i)=>`<div class="item"><div><b>${esc(it.name)}</b><span>${money(it.price)}</span></div><button data-act="pick" data-i="${i}">＋ 加入</button></div>`).join('')}</main>
+ ${st.cart.length?`<div class="bar"><b>${count()} 項　${money(total())}</b><button data-act="cart">看訂單／送出</button></div>`:''}
+ ${modalHtml()}`;
+}
+function modalHtml(){const m=st.modal;if(!m)return '';
+ if(m.kind==='pick')return `<div class="mask"><div class="dlg"><h3>${esc(m.it.name)}　${money(m.it.price)}</h3>
+  ${st.notes.length?`<div style="color:#555;font-size:15px">備註（可不選）</div><div class="opts">${st.notes.map(n=>`<button class="${m.notes.includes(n)?'on':''}" data-act="tog" data-n="${esc(n)}">${esc(n)}</button>`).join('')}</div>`:''}
+  <div class="qty"><button data-act="dec">−</button><b>${m.qty}</b><button data-act="inc">＋</button></div>
+  <div class="row"><button class="ghost" data-act="close">取消</button><button class="pri" data-act="addOk">加入　${money(m.it.price*m.qty)}</button></div></div></div>`;
+ if(m.kind==='cart')return `<div class="mask"><div class="dlg"><h3>我的訂單</h3>
+  ${st.cart.map((l,i)=>`<div class="line"><div><b>${esc(l.name)}</b> ×${l.qty}　${money(l.price*l.qty)}${l.note?`<small>${esc(l.note)}</small>`:''}</div><button data-act="del" data-i="${i}">刪除</button></div>`).join('')}
+  <div class="line"><div><b>合計</b></div><b>${money(total())}</b></div>
+  <label>用餐方式</label><div class="opts" style="margin-bottom:4px"><button class="${st.type==='out'?'on':''}" data-act="type" data-t="out">外帶</button><button class="${st.type==='in'?'on':''}" data-act="type" data-t="in">內用</button></div>
+  <label for="who">稱呼或手機末三碼（叫號用）</label><input id="who" maxlength="20" value="${esc(st.who)}" placeholder="例如：王小姐、123" autocomplete="off">
+  <p class="err">${esc(st.err)}</p>
+  <div class="row"><button class="ghost" data-act="close">繼續點餐</button><button class="pri" data-act="send" ${st.sending?'disabled':''}>${st.sending?'送出中…':'送出訂單'}</button></div>
+  <p style="color:#777;font-size:14px;text-align:center">送出後請到櫃台付款，付款後才會開始製作。</p></div></div>`;
+ return ''}
+const act={
+ reload(){location.reload()},
+ cat(d){st.cat=Number(d.i);render();scrollTo(0,0)},
+ pick(d){const it=(st.menu[st.cat]||st.menu[0]).items[Number(d.i)];if(!it)return;st.modal={kind:'pick',it,notes:[],qty:1};render()},
+ tog(d){const a=st.modal.notes,i=a.indexOf(d.n);i<0?a.push(d.n):a.splice(i,1);render()},
+ inc(){if(st.modal.qty<20)st.modal.qty++;render()},
+ dec(){if(st.modal.qty>1)st.modal.qty--;render()},
+ addOk(){const m=st.modal,note=m.notes.join('、'),l=st.cart.find(x=>x.name===m.it.name&&x.note===note);
+  if(l)l.qty=Math.min(99,l.qty+m.qty);else if(st.cart.length<30)st.cart.push({name:m.it.name,price:m.it.price,qty:m.qty,note});st.modal=null;render()},
+ cart(){st.err='';st.modal={kind:'cart'};render()},
+ del(d){st.cart.splice(Number(d.i),1);if(!st.cart.length)st.modal=null;render()},
+ type(d){st.type=d.t;render()},
+ close(){st.modal=null;render()},
+ again(){st.done=null;st.state='menu';render()},
+ async send(){
+  if(st.sending)return;const who=(document.getElementById('who').value||'').trim().slice(0,20);st.who=who;
+  if(!who){st.err='請填稱呼或手機末三碼，方便叫號';return render()}
+  if(!st.cart.length)return;
+  st.sending=true;st.err='';render();
+  const id=uid(),code=String(100+Math.floor(Math.random()*900)),items=st.cart.map(l=>({name:l.name,price:l.price,qty:l.qty,note:l.note}));
+  try{
+   await withT(F.setDoc(F.doc(fs,ROOT+'incoming/'+id),{id,code,t:Date.now(),type:st.type,who,items,st:F.serverTimestamp()}),20000);
+   st.done={t:Date.now(),code,type:st.type,items,total:total()};try{localStorage.setItem(LK,JSON.stringify(st.done))}catch(e){}
+   st.cart=[];st.modal=null;st.state='done';st.sending=false;render();scrollTo(0,0);
+  }catch(e){st.sending=false;st.err='送出失敗，請確認網路後再試一次，或直接到櫃台點餐。';render()}
+ }
+};
+document.addEventListener('click',e=>{const t=e.target.closest('[data-act]');if(t&&act[t.dataset.act])act[t.dataset.act](t.dataset)});
+init();
+</script>
+</body>
+</html>

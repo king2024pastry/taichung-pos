@@ -130,7 +130,7 @@ let needLogin=false,fb=null,fbUser=null,fbLoading=null,syncErr='',authed=localSt
 function loadSync(){try{const x=JSON.parse(localStorage.getItem(SK));if(x&&x.out&&x.last)return x}catch(e){}return{init:false,last:{orders:0,closes:0},out:{orders:[],closes:[],cfg:false}}}
 let sync=loadSync();
 const saveSync=()=>{try{localStorage.setItem(SK,JSON.stringify(sync))}catch(e){}};
-const CFG_KEYS=['name','footer','logo','copies','pin','notes'];
+const CFG_KEYS=['name','footer','logo','copies','pin','notes','qrOpen'];
 function cfgPart(){const st={};CFG_KEYS.forEach(k=>{if(db.settings[k]!==undefined)st[k]=db.settings[k]});return{menu:db.menu,settings:st,noFloor:db.noFloor||0}}
 const cfgSig=()=>JSON.stringify(cfgPart());
 let lastCfgSig=cfgSig();
@@ -176,7 +176,8 @@ async function push(){
   const ids=sync.out[kind].slice(0,200),batch=F.writeBatch(fb.fs);let n=0;
   ids.forEach(id=>{const d=db[kind].find(x=>x.id===id);if(d){batch.set(F.doc(fb.fs,ROOT+kind+'/'+id),clean(d));n++}});
   if(n)await batch.commit();sync.out[kind]=sync.out[kind].filter(id=>!ids.includes(id));saveSync();updateBadge()}
- if(sync.out.cfg&&!sync.cfgAsk){const u=db.cfgU||(db.cfgU=Date.now());await F.setDoc(F.doc(fb.fs,ROOT+'config/main'),clean(Object.assign(cfgPart(),{u})));if(db.cfgU===u){sync.out.cfg=false;saveSync()}}}
+ if(sync.out.cfg&&!sync.cfgAsk){const u=db.cfgU||(db.cfgU=Date.now());await F.setDoc(F.doc(fb.fs,ROOT+'config/main'),clean(Object.assign(cfgPart(),{u})));if(db.cfgU===u){sync.out.cfg=false;saveSync()}}
+ if(!sync.cfgAsk&&sync.init){const sig=JSON.stringify(pubPart());if(sync.pubSig!==sig){await F.setDoc(F.doc(fb.fs,ROOT+'pub/menu'),Object.assign(pubPart(),{st:F.serverTimestamp()}));sync.pubSig=sig;saveSync()}}}
 let syncing=false,syncAgain=false,pushT;
 async function syncNow(){if(!authed)return;if(syncing){syncAgain=true;return}syncing=true;
  try{await fbInit();if(fbUser){await pull();await push();syncErr=''}}catch(e){syncErr=String(e&&(e.code||e.message)||e)}
@@ -195,6 +196,24 @@ const loginHtml=()=>`<div class="page" style="max-width:420px;margin:8vh auto 0"
  <label><span>帳號</span><input id="lgUser" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="username"></label>
  <label><span>密碼</span><input id="lgPass" type="password" autocomplete="current-password"></label>
  <p id="lgMsg" style="color:#b3261e;min-height:1.4em"></p><div class="row"><button class="dark" type="submit">登入</button></div></form></div></div>`;
+
+/* ---------- 掃碼點餐 ---------- */
+const qrRecv=()=>db.settings.qrRecv!=='0',qrUrl=()=>location.origin+location.pathname.replace(/[^/]*$/,'')+'order.html';
+function pubPart(){return{open:db.settings.qrOpen!=='0',notes:noteOpts(),menu:db.menu.map(c=>({name:c.name,items:c.items.filter(i=>i.price>0).map(i=>({name:i.name,price:i.price}))})).filter(c=>c.items.length)}}
+let inBusy=false,inNew=0,actx=null;
+function beep(){try{if(!actx)return;[0,.25,.5].forEach(t=>{const o=actx.createOscillator(),g=actx.createGain();o.frequency.value=880;o.connect(g);g.connect(actx.destination);g.gain.value=.3;o.start(actx.currentTime+t);o.stop(actx.currentTime+t+.15)})}catch(e){}}
+document.addEventListener('click',()=>{try{if(!actx){const C=window.AudioContext||window.webkitAudioContext;if(C)actx=new C()}else if(actx.state==='suspended')actx.resume()}catch(e){}},true);
+function inToHold(d){const menu={};db.menu.forEach(c=>c.items.forEach(i=>{menu[i.name]={i,c}}));
+ const cart=(Array.isArray(d.items)?d.items:[]).slice(0,30).map(x=>{x=x||{};const f=menu[x.name],q=Math.min(99,Math.max(1,Math.floor(Number(x.qty)||1))),n=String(x.note||'').slice(0,60);
+  const l=f?{id:f.i.id,name:f.i.name,cat:f.c.name,price:f.i.price,qty:q}:{id:uid(),name:String(x.name||'').slice(0,40)+'（菜單沒有，請確認）',cat:'其他',price:Math.max(0,Math.floor(Number(x.price)||0)),qty:q};if(n)l.notes=n.split('、');return l});
+ return{id:d.id,qr:1,time:new Date().toISOString(),type:d.type==='in'?'內用':'外帶',note:('掃碼 '+String(d.code||'').slice(0,4)+' '+String(d.who||'').slice(0,20)).trim(),disc:null,cart}}
+async function pollIn(){if(inBusy||!authed||!fb||!fbUser||!qrRecv()||document.visibilityState!=='visible')return;inBusy=true;
+ try{const F=fb.F,snap=await F.getDocs(F.collection(fb.fs,ROOT+'incoming')),got=[];snap.forEach(x=>got.push({ref:x.ref,id:x.id,d:x.data()}));db.seenIn=db.seenIn||[];
+  for(const g of got){if(!db.seenIn.includes(g.id)){const h=inToHold(Object.assign(g.d,{id:g.id}));if(h.cart.length){db.holds.push(h);inNew++}db.seenIn=db.seenIn.concat(g.id).slice(-300);save()}
+   try{await F.deleteDoc(g.ref)}catch(e){}}
+  if(inNew){const el=document.activeElement,typing=el&&/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName);beep();if(!typing){const n=inNew;inNew=0;toast('新的掃碼訂單 '+n+' 張，請按「暫存單」')}}}catch(e){}
+ inBusy=false}
+setInterval(pollIn,8000);
 
 /* ---------- 管理密碼 ---------- */
 const hashPin=p=>{let h=2166136261;for(const c of 'magma:'+p){h^=c.charCodeAt(0);h=Math.imul(h,16777619)}return(h>>>0).toString(16)};
@@ -237,7 +256,7 @@ function render(){
  const tabs=[['sale','結帳'],['orders','訂單'],['close','關帳'],['report','報表'],['menu','商品'],['settings','設定']];
  const s=stats(today());
  document.getElementById('app').innerHTML=`<nav><b>王子神谷</b>${tabs.map(([k,n])=>`<button class="${ui.tab===k?'on':''}" data-act="tab" data-id="${k}">${n}</button>`).join('')}${db.settings.pin&&ui.admin?'<button data-act="lock">🔒 鎖定</button>':''}
- <span>今日 ${s.count} 筆　${money(s.net)}　<i id="cloud" style="font-style:normal">${cloudTxt()}</i>　v1</span></nav><main>${views[ui.tab]()}</main>${ui.modal?modalHtml():''}${ui.printing?'<div class="mask"><div class="dlg"><h3>列印中…</h3><p>請稍候，不要離開這個畫面。</p></div></div>':''}${ui.toast?`<div class="toast">${esc(ui.toast)}</div>`:''}`;
+ <span>今日 ${s.count} 筆　${money(s.net)}　<i id="cloud" style="font-style:normal">${cloudTxt()}</i>　v2</span></nav><main>${views[ui.tab]()}</main>${ui.modal?modalHtml():''}${ui.printing?'<div class="mask"><div class="dlg"><h3>列印中…</h3><p>請稍候，不要離開這個畫面。</p></div></div>':''}${ui.toast?`<div class="toast">${esc(ui.toast)}</div>`:''}`;
 }
 const views={
  sale(){
@@ -304,6 +323,10 @@ const views={
    <label><span>紙寬</span><select data-ch="setNum" data-id="paper"><option value="3" ${s.paper==3?'selected':''}>80mm（3 吋）</option><option value="2" ${s.paper==2?'selected':''}>58mm（2 吋）</option></select></label>
    <label><span>下一張單號</span><input type="number" data-ch="nextNo" value="${db.nextNo}"></label>
    <div class="row"><button class="ghost" data-act="testPrint">測試列印（會開錢箱）</button></div></div>
+  <div class="card"><h3>掃碼點餐</h3><p style="color:#777">客人掃 QR Code 點餐後，訂單會進到「暫存單」並發出提示音，客人到櫃台付款時再取回結帳。菜單和備註選項會自動跟著這裡的設定。</p>
+   <label><span>開放掃碼點餐</span><select data-ch="set" data-id="qrOpen"><option value="1" ${s.qrOpen!=='0'?'selected':''}>開放</option><option value="0" ${s.qrOpen==='0'?'selected':''}>暫停（客人會看到請到櫃台點餐）</option></select></label>
+   <label><span>這台裝置接收訂單</span><select data-ch="set" data-id="qrRecv"><option value="1" ${s.qrRecv!=='0'?'selected':''}>接收（門市 iPad 選這個）</option><option value="0" ${s.qrRecv==='0'?'selected':''}>不接收（家裡電腦、手機選這個）</option></select></label>
+   <p>點餐網址：<a href="${qrUrl()}" target="_blank">${qrUrl()}</a></p><p><a href="qr.html" target="_blank">打開可列印的 QR Code</a></p></div>
   <div class="card"><h3>登入與雲端</h3><p style="color:#777">這台裝置登入後會保持登入。換人保管 iPad 或送修前請先登出。</p><p>雲端狀態：<b>${cloudTxt()}</b>${syncErr?`<br><small style="color:#b3261e">${esc(syncErr)}</small>`:''}</p><div class="row">${needLogin&&!fbUser?'<button class="pri" data-act="relogin">重新登入雲端</button>':''}<button class="ghost" data-act="syncBtn">立即同步</button><button class="ghost" data-act="pwOpen">變更登入密碼</button><button class="ghost" data-act="logout">登出</button></div></div>
   <div class="card"><h3>管理密碼</h3><p style="color:#777">設定後，進入「報表、商品、設定」、作廢訂單、查看以前日期的訂單都要先輸入密碼。結帳、當日訂單、關帳不受影響。回到「結帳」頁會自動鎖定。</p>
    <p>目前狀態：<b>${s.pin?'已設定':'未設定（任何人都能進入）'}</b></p>
@@ -525,7 +548,7 @@ const ch={
  nextNo(t){const v=Math.floor(Number(t.value)),max=db.orders.reduce((m,o)=>Math.max(m,o.no),0);if(v>max){db.nextNo=v;db.noFloor=v;save()}else{toast('單號必須大於已用過的 '+max);t.value=db.nextNo}},
  logo(t){const f=t.files[0];if(!f)return;const r=new FileReader();r.onload=()=>{const img=new Image();img.onload=()=>{const w=Math.min(img.width,480),c=document.createElement('canvas');c.width=w;c.height=Math.round(img.height*w/img.width);const g=c.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,c.width,c.height);g.drawImage(img,0,0,c.width,c.height);db.settings.logo=c.toDataURL('image/jpeg',.8);save();render()};img.src=r.result};r.readAsDataURL(f)},
  import(t){const f=t.files[0];if(!f)return;const r=new FileReader();r.onload=()=>{let d;try{d=JSON.parse(r.result)}catch(e){}if(!d||!d.menu||!d.orders)return toast('檔案格式不正確');
-  ask('匯入備份？','會取代這台裝置上現有的 '+db.orders.length+' 筆訂單與商品設定，並上傳到雲端。','取代',()=>{const keep={fontUi:db.settings.fontUi,fontRc:db.settings.fontRc,printer:db.settings.printer,paper:db.settings.paper,cutMode:db.settings.cutMode,pv:1};db=d;db.closes=db.closes||[];Object.assign(db.settings,keep);norm();ui.cat=db.menu[0]&&db.menu[0].id;sync.out.orders=db.orders.map(o=>o.id);sync.out.closes=db.closes.map(c=>c.id);sync.last={orders:0,closes:0};saveSync();pushSoon()})};r.readAsText(f)}
+  ask('匯入備份？','會取代這台裝置上現有的 '+db.orders.length+' 筆訂單與商品設定，並上傳到雲端。','取代',()=>{const keep={fontUi:db.settings.fontUi,fontRc:db.settings.fontRc,qrRecv:db.settings.qrRecv,printer:db.settings.printer,paper:db.settings.paper,cutMode:db.settings.cutMode,pv:1};db=d;db.closes=db.closes||[];Object.assign(db.settings,keep);norm();ui.cat=db.menu[0]&&db.menu[0].id;sync.out.orders=db.orders.map(o=>o.id);sync.out.closes=db.closes.map(c=>c.id);sync.last={orders:0,closes:0};saveSync();pushSoon()})};r.readAsText(f)}
 };
 const _render=render;render=function(){const a=document.getElementById('holdNote'),v=a&&a.value,f=a&&document.activeElement===a;_render();const b=document.getElementById('holdNote');if(a&&b){b.value=v;if(f){b.focus();b.setSelectionRange(v.length,v.length)}}};
 document.addEventListener('click',e=>{const t=e.target.closest('[data-act]');if(t&&act[t.dataset.act])act[t.dataset.act](t.dataset,t)});
