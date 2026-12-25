@@ -1,4 +1,4 @@
-const C = 'taichung-pos-4';
+const C = 'taichung-pos-5';
 self.addEventListener('install', e => {
   self.skipWaiting();
   e.waitUntil(caches.open(C).then(c => c.addAll(['./', 'index.html', 'manifest.webmanifest', 'StarWebPrintBuilder.js', 'StarWebPrintTrader.js', 'firebase-app.js', 'firebase-auth.js', 'firebase-firestore-lite.js', 'order.html', 'qr.html', 'kitchen.html', 'qr.png'])));
