@@ -256,7 +256,7 @@ function render(){
  const tabs=[['sale','結帳'],['orders','訂單'],['close','關帳'],['report','報表'],['menu','商品'],['settings','設定']];
  const s=stats(today());
  document.getElementById('app').innerHTML=`<nav><b>王子神谷</b>${tabs.map(([k,n])=>`<button class="${ui.tab===k?'on':''}" data-act="tab" data-id="${k}">${n}</button>`).join('')}${db.settings.pin&&ui.admin?'<button data-act="lock">🔒 鎖定</button>':''}
- <span>今日 ${s.count} 筆　${money(s.net)}　<i id="cloud" style="font-style:normal">${cloudTxt()}</i>　v3</span></nav><main>${views[ui.tab]()}</main>${ui.modal?modalHtml():''}${ui.printing?'<div class="mask"><div class="dlg"><h3>列印中…</h3><p>請稍候，不要離開這個畫面。</p></div></div>':''}${ui.toast?`<div class="toast">${esc(ui.toast)}</div>`:''}`;
+ <span>今日 ${s.count} 筆　${money(s.net)}　<i id="cloud" style="font-style:normal">${cloudTxt()}</i>　v4</span></nav><main>${views[ui.tab]()}</main>${ui.modal?modalHtml():''}${ui.printing?'<div class="mask"><div class="dlg"><h3>列印中…</h3><p>請稍候，不要離開這個畫面。</p></div></div>':''}${ui.toast?`<div class="toast">${esc(ui.toast)}</div>`:''}`;
 }
 const views={
  sale(){
@@ -326,7 +326,7 @@ const views={
   <div class="card"><h3>掃碼點餐</h3><p style="color:#777">客人掃 QR Code 點餐後，訂單會進到「暫存單」並發出提示音，客人到櫃台付款時再取回結帳。菜單和備註選項會自動跟著這裡的設定。</p>
    <label><span>開放掃碼點餐</span><select data-ch="set" data-id="qrOpen"><option value="1" ${s.qrOpen!=='0'?'selected':''}>開放</option><option value="0" ${s.qrOpen==='0'?'selected':''}>暫停（客人會看到請到櫃台點餐）</option></select></label>
    <label><span>這台裝置接收訂單</span><select data-ch="set" data-id="qrRecv"><option value="1" ${s.qrRecv!=='0'?'selected':''}>接收（門市 iPad 選這個）</option><option value="0" ${s.qrRecv==='0'?'selected':''}>不接收（家裡電腦、手機選這個）</option></select></label>
-   <p>點餐網址：<a href="${qrUrl()}" target="_blank">${qrUrl()}</a></p><p><a href="qr.html" target="_blank">打開可列印的 QR Code</a></p></div>
+   <p>點餐網址：<a href="${qrUrl()}" target="_blank">${qrUrl()}</a></p><p><a href="qr.html" target="_blank">打開可列印的 QR Code</a></p><p><a href="kitchen.html" target="_blank">打開廚房看單頁</a>（給廚房的另一台手機或平板用，結帳後的單會顯示在上面）</p></div>
   <div class="card"><h3>登入與雲端</h3><p style="color:#777">這台裝置登入後會保持登入。換人保管 iPad 或送修前請先登出。</p><p>雲端狀態：<b>${cloudTxt()}</b>${syncErr?`<br><small style="color:#b3261e">${esc(syncErr)}</small>`:''}</p><div class="row">${needLogin&&!fbUser?'<button class="pri" data-act="relogin">重新登入雲端</button>':''}<button class="ghost" data-act="syncBtn">立即同步</button><button class="ghost" data-act="pwOpen">變更登入密碼</button><button class="ghost" data-act="logout">登出</button></div></div>
   <div class="card"><h3>管理密碼</h3><p style="color:#777">設定後，進入「報表、商品、設定」、作廢訂單、查看以前日期的訂單都要先輸入密碼。結帳、當日訂單、關帳不受影響。回到「結帳」頁會自動鎖定。</p>
    <p>目前狀態：<b>${s.pin?'已設定':'未設定（任何人都能進入）'}</b></p>
